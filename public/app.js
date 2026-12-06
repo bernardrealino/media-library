@@ -10,6 +10,9 @@ const ICON = {
   heart: '<svg class="fav" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-4.5-9.5-9A5.5 5.5 0 0112 6a5.5 5.5 0 019.5 6c-2.5 4.5-9.5 9-9.5 9z"/></svg>',
   folder: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>',
   up: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
+  down: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>',
+  grid: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg>',
+  list: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>',
   lock: '<svg viewBox="0 0 24 24" aria-hidden="true" style="width:12px;height:12px"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg>',
 };
 
@@ -47,6 +50,7 @@ function tileHtml(it, i) {
 
 // ---------- Album tree (sidebar), selecting and moving ----------
 const SEL = { on: false, ids: new Set() };
+const ITEM_SEL = '.grid .tile[data-id], .lrow[data-id]'; // photos that can be selected and moved
 const TREE = { data: [], byId: new Map(), kids: new Map(), filter: '', open: new Set() };
 let treeFirstLoad = localStorage.getItem('treeOpen') == null;
 try { TREE.open = new Set(JSON.parse(localStorage.getItem('treeOpen')) || []); } catch { /* keep empty */ }
@@ -87,7 +91,8 @@ function drawTree() {
   $('#tree-group').hidden = !TREE.data.length;
   $('#tree-filter').hidden = [...TREE.byId.values()].filter(shown).length <= 12;
   const q = TREE.filter.trim().toLowerCase();
-  const link = (f, label) => `<a href="#/folder/${f.id}" data-folder="${f.id}" title="${esc(folderPath(f))}"><span>${label}</span><em>${f.total ? n(f.total) : ''}</em></a>`;
+  const keyOf = keyForFolder();
+  const link = (f, label) => `<a href="#/folder/${f.id}" data-folder="${f.id}" title="${esc(folderPath(f))}"><span>${label}</span>${keyOf.has(f.id) ? `<kbd title="Shortcut key">${keyOf.get(f.id)}</kbd>` : ''}<em>${f.total ? n(f.total) : ''}</em></a>`;
   let html = '';
   if (q) {
     html = [...TREE.byId.values()].filter((f) => shown(f) && f.name.toLowerCase().includes(q)).slice(0, 200)
@@ -107,6 +112,7 @@ function drawTree() {
   }
   box.innerHTML = html;
   markTree();
+  drawKeybars();
 }
 
 // Highlight the open album, expanding its parents so it's visible.
@@ -139,7 +145,7 @@ $('#tree-filter').addEventListener('input', (e) => { TREE.filter = e.target.valu
 // Drag photos onto an album in the sidebar. Dragging a selected photo drags the whole selection.
 const DRAG_TYPE = 'application/x-media-ids';
 document.addEventListener('dragstart', (e) => {
-  const t = e.target.closest?.('#view .tile[data-id]'); if (!t) return;
+  const t = e.target.closest?.('#view .tile[data-id], #view .lrow[data-id]'); if (!t) return;
   const id = Number(t.dataset.id);
   const ids = SEL.ids.has(id) ? [...SEL.ids] : [id];
   e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(ids));
@@ -194,7 +200,7 @@ function drawSelBar() {
 }
 view.addEventListener('click', (e) => {
   if (e.target.closest('[data-select]')) { setSelect(!SEL.on); return; }
-  const t = e.target.closest('.grid .tile[data-id]'); if (!t) return;
+  const t = e.target.closest(ITEM_SEL); if (!t) return;
   if (!SEL.on && !(e.ctrlKey || e.metaKey || e.shiftKey)) return;
   e.preventDefault(); e.stopPropagation();
   if (!SEL.on) setSelect(true);
@@ -204,7 +210,7 @@ view.addEventListener('click', (e) => {
   drawSelBar();
 }, true);
 $('#sel-all').addEventListener('click', () => {
-  view.querySelectorAll('.grid .tile[data-id]').forEach((t) => { SEL.ids.add(Number(t.dataset.id)); t.classList.add('sel'); });
+  view.querySelectorAll(ITEM_SEL).forEach((t) => { SEL.ids.add(Number(t.dataset.id)); t.classList.add('sel'); });
   drawSelBar();
 });
 $('#sel-cancel').addEventListener('click', () => setSelect(false));
@@ -213,9 +219,11 @@ $('#sel-move').addEventListener('click', () => { const ids = [...SEL.ids]; openP
 // "Move to album" picker: every folder of every source, including empty ones; you can also make a new album.
 const PK = { ids: [], pick: null, onGo: null };
 const pkEl = $('#picker');
-function openPicker(ids, onGo) {
-  Object.assign(PK, { ids, onGo, pick: null });
-  $('#pk-title').textContent = `Move ${ids.length === 1 ? '1 item' : `${n(ids.length)} items`} to album`;
+// opts.title / opts.go relabel it, e.g. when choosing the album for a shortcut key.
+function openPicker(ids, onGo, opts = {}) {
+  Object.assign(PK, { ids, onGo, pick: opts.pick ?? null });
+  $('#pk-title').textContent = opts.title || `Move ${ids.length === 1 ? '1 item' : `${n(ids.length)} items`} to album`;
+  $('#pk-go').textContent = opts.go || 'Move here';
   $('#pk-q').value = ''; $('#pk-name').value = '';
   drawPicker(); pkEl.showModal(); $('#pk-q').focus();
   loadTree().then(drawPicker);
@@ -265,12 +273,16 @@ $('#pk-create').addEventListener('click', async () => {
 $('#pk-cancel').addEventListener('click', () => pkEl.close());
 $('#pk-go').addEventListener('click', () => { const id = PK.pick; pkEl.close(); PK.onGo(id); });
 
+let LAST_MOVE = null; // { moved: [{ id, from, name }], viewer: { item, index } | null } — for Z / undo
+
 async function doMove(ids, folderId) {
   try {
     const r = await api('/api/media/move', { body: { ids, folderId } });
     const name = r.folder?.name || 'the album';
+    if (r.moved.length) LAST_MOVE = { moved: r.moved, viewer: null };
+    const undo = r.moved.length ? ' · Z to undo' : '';
     if (r.failed.length) toast(`${r.done.length ? `Moved ${n(r.done.length)} to ${name}. ` : ''}${n(r.failed.length)} couldn't be moved: ${r.failed[0].error}`, 7000);
-    else toast(`Moved ${n(r.done.length)} to ${name}`);
+    else toast(`Moved ${n(r.done.length)} to ${name}${undo}`);
     if (r.done.length) {
       setSelect(false); loadTree(); refreshStats();
       if (vEl.hidden && location.hash.startsWith('#/folder/')) route();
@@ -279,10 +291,98 @@ async function doMove(ids, folderId) {
   } catch (e) { toast(e.message, 6000); return null; }
 }
 
+// Moves the last moved items back to where they were, with their original names when possible.
+async function undoMove() {
+  const L = LAST_MOVE;
+  if (!L) return toast('Nothing to undo');
+  LAST_MOVE = null;
+  const groups = new Map();
+  for (const m of L.moved) { if (!groups.has(m.from)) groups.set(m.from, []); groups.get(m.from).push(m); }
+  let back = 0, err = null;
+  for (const [from, list] of groups) {
+    try {
+      const r = await api('/api/media/move', { body: { ids: list.map((m) => m.id), folderId: from, names: Object.fromEntries(list.map((m) => [m.id, m.name])) } });
+      back += r.done.length; if (r.failed.length) err = r.failed[0].error;
+    } catch (e) { err = e.message; }
+  }
+  toast(err ? `Moved ${n(back)} back. ${err}` : `Undone: ${n(back)} moved back`, err ? 6000 : 3200);
+  if (L.viewer && !vEl.hidden) { V.list.splice(L.viewer.index, 0, L.viewer.item); V.i = L.viewer.index; showItem(); }
+  loadTree(); refreshStats();
+  if (vEl.hidden && location.hash.startsWith('#/folder/')) route();
+}
+
+// ---------- Move shortcuts: number keys 1–9, each set to an album (saved in this browser) ----------
+const KEY_LIST = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
+let KEYS = {};
+try { KEYS = JSON.parse(localStorage.getItem('moveKeys')) || {}; } catch { /* none */ }
+function keyForFolder() { const m = new Map(); for (const [k, id] of Object.entries(KEYS)) m.set(id, k); return m; }
+function setKey(k, folderId) {
+  for (const [kk, id] of Object.entries(KEYS)) if (id === folderId) delete KEYS[kk]; // one key per album
+  if (folderId) KEYS[k] = folderId; else delete KEYS[k];
+  localStorage.setItem('moveKeys', JSON.stringify(KEYS));
+  drawTree(); drawKeybars(); if ($('#keys-dlg').open) drawKeysDialog();
+}
+const keyName = (k) => { const f = TREE.byId.get(KEYS[k]); return f ? f.name : null; };
+
+// Small clickable chips (also work on touch screens) in the viewer and the selection bar.
+function drawKeybars() {
+  const set = KEY_LIST.filter((k) => KEYS[k]);
+  const html = set.map((k) => `<button type="button" data-key="${k}" title="Move to ${esc(keyName(k) || 'missing album')}"><kbd>${k}</kbd>${esc(keyName(k) || '(missing)')}</button>`).join('')
+    + `<button type="button" data-keys-edit title="Set up move shortcuts">${set.length ? 'Edit' : '⌨ Set up move shortcuts'}</button>`;
+  $('#v-keys').innerHTML = html; $('#sel-keys').innerHTML = html;
+}
+function drawKeysDialog() {
+  $('#keys-list').innerHTML = KEY_LIST.map((k) => {
+    const f = TREE.byId.get(KEYS[k]);
+    return `<div class="key-row"><kbd>${k}</kbd>
+      <span class="${f ? '' : 'sub'}" style="margin:0">${f ? esc(folderPath(f)) : KEYS[k] ? 'Album no longer exists' : 'Not set'}</span>
+      <button type="button" class="btn small" data-kset="${k}">${KEYS[k] ? 'Change' : 'Choose…'}</button>
+      ${KEYS[k] ? `<button type="button" class="btn small" data-kclear="${k}" aria-label="Clear key ${k}">Clear</button>` : ''}</div>`;
+  }).join('');
+}
+function openKeysDialog() { drawKeysDialog(); $('#keys-dlg').showModal(); loadTree().then(drawKeysDialog); }
+$('#keys-list').addEventListener('click', (e) => {
+  const s = e.target.closest('[data-kset]');
+  if (s) {
+    const k = s.dataset.kset;
+    return openPicker([], (fid) => setKey(k, fid), { title: `Album for key ${k}`, go: 'Use this album', pick: KEYS[k] });
+  }
+  const c = e.target.closest('[data-kclear]');
+  if (c) setKey(c.dataset.kclear, null);
+});
+$('#keys-close').addEventListener('click', () => $('#keys-dlg').close());
+document.addEventListener('click', (e) => {
+  if (e.target.closest('[data-keys-edit]')) return openKeysDialog();
+  const k = e.target.closest('[data-key]')?.dataset.key;
+  if (k) moveByKey(k);
+});
+
+// In the viewer: moves the photo on screen and goes on to the next one. Otherwise: moves the selection.
+async function moveByKey(k) {
+  const fid = KEYS[k];
+  if (!fid || !TREE.byId.has(fid)) return toast(`Key ${k} isn't set to an album yet.`, 4000), openKeysDialog();
+  if (!vEl.hidden) {
+    const it = V.list[V.i];
+    const r = await doMove([it.id], fid);
+    if (!r || !r.moved.length || V.list[V.i] !== it) return;
+    if (location.hash.startsWith('#/folder/')) { // it left this album: take it out of the list
+      V.moved = true;
+      LAST_MOVE.viewer = { item: it, index: V.i };
+      V.list.splice(V.i, 1);
+      if (!V.list.length) return closeViewer();
+      V.i = Math.min(V.i, V.list.length - 1); showItem();
+    } else if (V.i < V.list.length - 1) step(1); else showItem();
+    return;
+  }
+  if (!SEL.ids.size) return toast('Select photos first, or open one in the viewer.');
+  doMove([...SEL.ids], fid);
+}
+
 // ---------- Router ----------
 let cleanup = null;
 async function route() {
   if (cleanup) { cleanup(); cleanup = null; }
+  sortAbort?.abort();
   setSelect(false);
   const [, name = 'library', arg] = location.hash.split('/');
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === name || (name === 'folder' && a.dataset.nav === 'albums')));
@@ -389,27 +489,117 @@ function albumCard(f) {
   return `<a class="card" href="#/folder/${f.id}"><div class="cover">${coverImg(f.cover)}</div>
     <div><b>${esc(f.name)}</b><small>${n(f.total)} items${f.from ? ` · ${range(f.from, f.to)}` : ''}</small></div></a>`;
 }
+// ---- Sorting and grid/list view, shared by the Albums page and the inside of an album. Choices are remembered. ----
+function prefs(prefix, defKey, defDir) {
+  return {
+    view: localStorage.getItem(`${prefix}View`) || 'grid',
+    key: localStorage.getItem(`${prefix}Sort`) || defKey,
+    dir: localStorage.getItem(`${prefix}Dir`) || defDir,
+    save() { for (const [k, v] of [['View', this.view], ['Sort', this.key], ['Dir', this.dir]]) localStorage.setItem(prefix + k, v); },
+  };
+}
+// Missing values (no date, unknown size) always go last.
+function sortList(list, get, dir) {
+  return list.slice().sort((x, y) => {
+    const a = get(x), b = get(y);
+    if (a == null || b == null || a === '' || b === '') return (a == null || a === '') - (b == null || b === '');
+    const c = typeof a === 'string' ? a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }) : a - b;
+    return dir === 'desc' ? -c : c;
+  });
+}
+// Labels for the direction button, per sort key: [ascending, descending].
+const DIR_LABEL = { date: ['Oldest first', 'Newest first'], name: ['A → Z', 'Z → A'], size: ['Smallest first', 'Largest first'],
+  type: ['A → Z', 'Z → A'], res: ['Smallest first', 'Largest first'], count: ['Fewest first', 'Most first'] };
+function sortControls(P, keys) {
+  return `<div class="seg" role="group" aria-label="View">
+      <button type="button" data-view="grid" aria-pressed="${P.view === 'grid'}" title="Grid">${ICON.grid}</button>
+      <button type="button" data-view="list" aria-pressed="${P.view === 'list'}" title="List">${ICON.list}</button></div>
+    <select data-sortkey aria-label="Sort by">${keys.map(([k, l]) => `<option value="${k}" ${k === P.key ? 'selected' : ''}>Sort: ${l}</option>`).join('')}</select>
+    <button type="button" class="btn" data-sortdir title="Change direction">${P.dir === 'asc' ? ICON.up : ICON.down}${DIR_LABEL[P.key][P.dir === 'asc' ? 0 : 1]}</button>`;
+}
+// Wires the controls; redraw() repaints the list without reloading. Each call replaces the previous page's handlers.
+let sortAbort = null;
+function bindSortControls(root, P, redraw) {
+  sortAbort?.abort(); sortAbort = new AbortController();
+  const signal = sortAbort.signal;
+  root.addEventListener('click', (e) => {
+    const v = e.target.closest('[data-view]');
+    if (v) { P.view = v.dataset.view; P.save(); return redraw(); }
+    if (e.target.closest('[data-sortdir]')) { P.dir = P.dir === 'asc' ? 'desc' : 'asc'; P.save(); return redraw(); }
+    const col = e.target.closest('[data-col]');
+    if (col) {
+      if (P.key === col.dataset.col) P.dir = P.dir === 'asc' ? 'desc' : 'asc';
+      else { P.key = col.dataset.col; P.dir = ['date', 'size', 'res', 'count'].includes(P.key) ? 'desc' : 'asc'; }
+      P.save(); redraw();
+    }
+  }, { signal });
+  root.addEventListener('change', (e) => {
+    if (!e.target.matches('[data-sortkey]')) return;
+    P.key = e.target.value; P.save(); redraw();
+  }, { signal });
+}
+function listHead(cols, P) {
+  return `<div class="lhead">${cols.map(([l, k]) => (k
+    ? `<button type="button" data-col="${k}" class="${k === P.key ? 'on' : ''}" aria-sort="${k === P.key ? (P.dir === 'asc' ? 'ascending' : 'descending') : 'none'}">${l}${k === P.key ? (P.dir === 'asc' ? ' ↑' : ' ↓') : ''}</button>`
+    : `<span>${l}</span>`)).join('')}</div>`;
+}
+
+const ALBUM_SORTS = [['date', 'Date'], ['name', 'Name'], ['count', 'Items']];
+const albumGet = { date: (f) => f.to || f.from, name: (f) => f.name, count: (f) => f.total };
+function albumRow(f) {
+  return `<a class="lrow alrow" href="#/folder/${f.id}"><span class="lthumb">${coverImg(f.cover)}</span>
+    <span class="lname">${esc(f.name)}</span><span class="num">${n(f.total)}</span><span>${esc(range(f.from, f.to))}</span></a>`;
+}
+
 async function renderAlbums() {
   const sources = await api('/api/albums');
   const MODE = { albums: 'Folders as albums', dates: 'Timeline only', flat: 'One album' };
+  const P = prefs('albums', 'date', 'desc');
   view.innerHTML = `<div class="head"><div><h1>Albums</h1><div class="sub">Every folder is an album. Subfolders become nested albums.</div></div>
-    <a class="btn" href="#/sources">Manage sources</a></div>
+    <div class="row" id="al-ctl"></div></div>
     ${sources.length ? '' : '<div class="empty"><h2>No sources yet</h2><a class="btn primary" href="#/sources">Add a source</a></div>'}
-    ${sources.map((s) => `
+    ${sources.map((s, i) => `
       <section class="section">
         <div class="section-head">${ICON.folder}<h2>${esc(s.name)}</h2><span class="pill">${MODE[s.mode]}</span>
           ${s.root ? `<span class="sub" style="margin:0">${n(s.root.total)} items</span>` : ''}
           ${s.root ? `<a class="chip" href="#/folder/${s.root.id}">Open</a>` : ''}</div>
-        <div class="cards">
-          ${s.mode === 'albums' ? s.albums.map(albumCard).join('') || (s.root && s.root.direct ? albumCard({ ...s.root, name: s.name }) : '<div class="sub">No folders with photos yet.</div>')
-            : s.root ? albumCard({ ...s.root, name: s.name }) : ''}
-        </div>
+        <div data-src="${i}"></div>
       </section>`).join('')}`;
+  const draw = () => {
+    $('#al-ctl').innerHTML = `${sortControls(P, ALBUM_SORTS)}<a class="btn" href="#/sources">Manage sources</a>`;
+    sources.forEach((s, i) => {
+      const list = s.mode === 'albums'
+        ? (s.albums.length ? s.albums : s.root && s.root.direct ? [{ ...s.root, name: s.name }] : [])
+        : s.root ? [{ ...s.root, name: s.name }] : [];
+      const sorted = sortList(list, albumGet[P.key], P.dir);
+      view.querySelector(`[data-src="${i}"]`).innerHTML = !sorted.length ? '<div class="sub">No folders with photos yet.</div>'
+        : P.view === 'list'
+          ? `<div class="list albums-list">${listHead([['', null], ['Name', 'name'], ['Items', 'count'], ['Dates', 'date']], P)}${sorted.map(albumRow).join('')}</div>`
+          : `<div class="cards">${sorted.map(albumCard).join('')}</div>`;
+    });
+  };
+  bindSortControls(view, P, draw);
+  draw();
+}
+
+const PHOTO_SORTS = [['date', 'Date taken'], ['name', 'Name'], ['size', 'File size'], ['type', 'Type'], ['res', 'Resolution']];
+const photoGet = { date: (it) => it.taken, name: (it) => it.name, size: (it) => it.size,
+  type: (it) => `${it.ext}\u0000${it.name}`, res: (it) => (it.w && it.h ? it.w * it.h : null) };
+function rowHtml(it, i) {
+  return `<button type="button" class="lrow${SEL.ids.has(it.id) ? ' sel' : ''}" data-i="${i}" data-id="${it.id}" draggable="true" aria-label="${esc(it.name)}">
+    <span class="lthumb">${it.thumb ? `<img loading="lazy" decoding="async" draggable="false" src="/files/thumb/${it.id}/s" alt="">` : ''}${it.type === 'video' ? `<i>${ICON.play}</i>` : ''}</span>
+    <span class="lname">${esc(it.name)}${it.fav ? ICON.heart : ''}</span>
+    <span>${esc(fmtFull(it.taken))}</span>
+    <span>${esc(it.ext.toUpperCase())}${it.dur ? ` · ${dur(it.dur)}` : ''}</span>
+    <span>${it.w ? `${it.w} × ${it.h}` : ''}</span>
+    <span class="num">${it.size != null ? bytes(it.size) : ''}</span></button>`;
 }
 
 async function renderFolder(id, opts = {}) {
-  const sort = localStorage.getItem('albumSort') || 'date';
-  const d = await api(`/api/folders/${id}?sort=${sort}${opts.recursive ? '&recursive=1' : ''}`);
+  if (localStorage.getItem('albumSort') === 'newest') { localStorage.setItem('photosDir', 'desc'); } // old setting
+  localStorage.removeItem('albumSort');
+  const P = prefs('photos', 'date', 'asc');
+  const d = await api(`/api/folders/${id}?sort=date${opts.recursive ? '&recursive=1' : ''}`);
   const f = d.folder;
   view.innerHTML = `
     <nav class="crumbs" aria-label="Breadcrumb"><a href="#/albums">Albums</a>${d.crumbs.map((c, i) => `<span aria-hidden="true">›</span>${i === d.crumbs.length - 1 ? `<span>${esc(c.name)}</span>` : `<a href="#/folder/${c.id}">${esc(c.name)}</a>`}`).join('')}</nav>
@@ -422,7 +612,7 @@ async function renderFolder(id, opts = {}) {
             ${d.source.writable ? '<span class="pill warn">Changes allowed</span>' : `<span class="pill ok">${ICON.lock} Read-only</span>`}</div></div>
       </div>
       <div class="row">
-        <select id="sort" aria-label="Sort">${[['date', 'Oldest first'], ['newest', 'Newest first'], ['name', 'File name']].map(([v, l]) => `<option value="${v}" ${v === sort ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        ${d.items.length ? '<span class="row" id="f-ctl"></span>' : ''}
         ${d.subfolders.length ? `<label class="check btn"><input type="checkbox" id="rec" ${f.recursive ? 'checked' : ''}> Include subfolders</label>` : ''}
         ${d.items.length ? '<button type="button" class="btn" data-select>Select</button>' : ''}
         <button type="button" class="btn primary" id="slideshow" ${d.items.length ? '' : 'disabled'}>${ICON.play.replace('aria-hidden', 'style="fill:#141416;stroke:none" aria-hidden')} View</button>
@@ -431,12 +621,22 @@ async function renderFolder(id, opts = {}) {
     ${d.subfolders.length && !f.recursive ? `<div class="label">${d.subfolders.length} subfolder${d.subfolders.length > 1 ? 's' : ''}</div>
       <div class="subs">${d.subfolders.map((s) => `<a class="subcard" href="#/folder/${s.id}"><div class="cv">${coverImg(s.cover)}</div>
         <div style="min-width:0"><b>${esc(s.name)}</b><div class="sub" style="margin:2px 0 0">${n(s.total)} items</div></div></a>`).join('')}</div>` : ''}
-    ${d.items.length ? `<div class="label">${f.recursive ? 'Everything inside' : 'In this folder'} · ${n(d.items.length)}</div><div class="grid" id="fgrid">${d.items.map(tileHtml).join('')}</div>`
+    ${d.items.length ? `<div class="label">${f.recursive ? 'Everything inside' : 'In this folder'} · ${n(d.items.length)}</div><div id="fitems"></div>`
       : d.subfolders.length ? '' : '<div class="empty"><h2>This folder is empty</h2></div>'}`;
-  $('#fgrid')?.addEventListener('click', (e) => { const t = e.target.closest('.tile'); if (t) openViewer(d.items, Number(t.dataset.i)); });
-  $('#sort').addEventListener('change', (e) => { localStorage.setItem('albumSort', e.target.value); renderFolder(id, { recursive: f.recursive }); });
+  let items = d.items;
+  const draw = () => {
+    if (!d.items.length) return;
+    items = sortList(d.items, photoGet[P.key], P.dir);
+    $('#f-ctl').innerHTML = sortControls(P, PHOTO_SORTS);
+    $('#fitems').innerHTML = P.view === 'list'
+      ? `<div class="list photos-list">${listHead([['', null], ['Name', 'name'], ['Date taken', 'date'], ['Type', 'type'], ['Resolution', 'res'], ['Size', 'size']], P)}${items.map(rowHtml).join('')}</div>`
+      : `<div class="grid">${items.map(tileHtml).join('')}</div>`;
+  };
+  if (d.items.length) bindSortControls(view, P, draw);
+  draw();
+  $('#fitems')?.addEventListener('click', (e) => { const t = e.target.closest('[data-i]'); if (t) openViewer(items, Number(t.dataset.i)); });
   $('#rec')?.addEventListener('change', (e) => renderFolder(id, { recursive: e.target.checked }));
-  $('#slideshow').addEventListener('click', () => openViewer(d.items, 0));
+  $('#slideshow').addEventListener('click', () => openViewer(items, 0));
 }
 
 // ---------- Duplicates ----------
@@ -669,7 +869,10 @@ vEl.addEventListener('click', async (e) => {
   }
 });
 document.addEventListener('keydown', (e) => {
-  if ($('#picker').open || e.target.matches('input, select, textarea')) return;
+  if ($('#picker').open || $('#keys-dlg').open || e.target.matches('input, select, textarea')) return;
+  const plain = !e.altKey && !e.ctrlKey && !e.metaKey;
+  if ((e.key === 'z' || e.key === 'Z') && !e.altKey) { e.preventDefault(); return undoMove(); } // Z or Ctrl+Z
+  if (plain && KEY_LIST.includes(e.key) && (!vEl.hidden || SEL.on)) { e.preventDefault(); return moveByKey(e.key); }
   if (vEl.hidden) { if (e.key === 'Escape' && SEL.on) setSelect(false); return; }
   if (e.key === 'Escape') closeViewer();
   else if (e.key === 'm') vEl.querySelector('[data-v="move"]').click();

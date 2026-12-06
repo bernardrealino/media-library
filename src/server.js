@@ -30,8 +30,8 @@ const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const ids = (v) => (Array.isArray(v) ? v.map(Number).filter(Number.isInteger) : []);
 
 const item = (m) => ({ id: m.id, type: m.type, ext: m.ext, name: m.filename, w: m.width, h: m.height,
-  dur: m.duration, taken: m.taken_at, fav: !!m.favorite, thumb: !!m.thumb_ok });
-const ITEM_COLS = 'm.id, m.type, m.ext, m.filename, m.width, m.height, m.duration, m.taken_at, m.favorite, m.thumb_ok';
+  dur: m.duration, taken: m.taken_at, fav: !!m.favorite, thumb: !!m.thumb_ok, size: m.size });
+const ITEM_COLS = 'm.id, m.type, m.ext, m.filename, m.width, m.height, m.duration, m.taken_at, m.favorite, m.thumb_ok, m.size';
 
 scanner.onScanFinished(() => dupes.invalidate());
 
@@ -158,7 +158,8 @@ app.post('/api/media/trash', wrap(async (req, res) => {
 // Moves the files on disk into another album's folder. Refused during a scan, which could index the old paths.
 app.post('/api/media/move', wrap(async (req, res) => {
   if (scanner.state.running) throw bad('A scan is running. Try again when it finishes.', 409);
-  const r = await scanner.holdScans(() => organize.moveItems(ids(req.body.ids), Number(req.body.folderId)));
+  const names = req.body.names && typeof req.body.names === 'object' ? req.body.names : {};
+  const r = await scanner.holdScans(() => organize.moveItems(ids(req.body.ids), Number(req.body.folderId), names));
   scanner.recomputeFolders(); dupes.invalidate();
   res.json(r);
 }));

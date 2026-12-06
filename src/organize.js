@@ -35,26 +35,36 @@ async function freeName(sourceId, root, dirRel, filename) {
   throw new Error('could not find a free file name');
 }
 
-async function moveOne(id, dest) {
+// A plain file name (no folders), used when undoing a move to get the original name back.
+const plainName = (s) => typeof s === 'string' && s && s.length <= 255 && !/[\\/\0]/.test(s) && s !== '.' && s !== '..';
+
+// Returns where the item came from (for undo), or null if it was already in that album.
+async function moveOne(id, dest, wantName) {
   const m = getItem.get(id);
   if (!m) throw new Error('not found');
   if (m.status !== 'ok') throw new Error('items in the trash can\'t be moved');
-  if (m.source_id === dest.source_id && m.folder_id === dest.id) return;
+  if (m.source_id === dest.source_id && m.folder_id === dest.id) return null;
   if (!m.writable) throw readOnly(m.source_name);
-  const { rel, name } = await freeName(dest.source_id, dest.root, dest.rel_path, m.filename);
+  const { rel, name } = await freeName(dest.source_id, dest.root, dest.rel_path, plainName(wantName) ? wantName : m.filename);
   try { await move(safeJoin(m.root, m.rel_path), safeJoin(dest.root, rel)); } catch (e) { throw friendly(e); }
   setPlace.run(dest.source_id, dest.id, rel, name, id);
+  return { id, from: m.folder_id, name: m.filename };
 }
 
-async function moveItems(ids, folderId) {
+// names: optional { id: preferred file name }, used by undo.
+async function moveItems(ids, folderId, names = {}) {
   const dest = getFolder.get(folderId);
   if (!dest) throw Object.assign(new Error('album not found'), { status: 404 });
   if (!dest.writable) throw Object.assign(readOnly(dest.source_name), { status: 400 });
-  const done = [], failed = [];
+  const done = [], failed = [], moved = [];
   for (const id of ids) {
-    try { await moveOne(id, dest); done.push(id); } catch (e) { failed.push({ id, error: e.message }); }
+    try {
+      const r = await moveOne(id, dest, names[id]);
+      done.push(id);
+      if (r) moved.push(r);
+    } catch (e) { failed.push({ id, error: e.message }); }
   }
-  return { done, failed, folder: { id: dest.id, name: dest.rel_path === '' ? dest.source_name : dest.name } };
+  return { done, failed, moved, folder: { id: dest.id, name: dest.rel_path === '' ? dest.source_name : dest.name } };
 }
 
 async function createFolder(parentId, rawName) {

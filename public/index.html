@@ -30,7 +30,8 @@
       <a href="#/sources" data-nav="sources"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg><span>Sources</span></a>
     </div>
     <div class="tree-group" id="tree-group" hidden>
-      <div class="nav-label">Albums</div>
+      <div class="nav-label tree-head">Albums
+        <button type="button" class="mini-btn" data-keys-edit title="Move shortcuts (number keys)" aria-label="Move shortcuts"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg></button></div>
       <input type="search" id="tree-filter" placeholder="Find an album" aria-label="Find an album" hidden>
       <div class="tree" id="album-tree" aria-label="Albums"></div>
     </div>
@@ -59,6 +60,7 @@
     <div class="v-stage">
       <button type="button" class="nav-btn prev" data-v="prev" aria-label="Previous"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
       <div class="v-media" id="v-media"></div>
+      <div class="keybar v-keys" id="v-keys"></div>
       <button type="button" class="nav-btn next" data-v="next" aria-label="Next"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
     </div>
     <aside class="v-info" id="v-info" hidden></aside>
@@ -68,6 +70,7 @@
   <b id="sel-n">0 selected</b>
   <button type="button" class="btn small" id="sel-all">Select all</button>
   <button type="button" class="btn small primary" id="sel-move" disabled>Move to album…</button>
+  <div class="keybar" id="sel-keys"></div>
   <button type="button" class="btn small" id="sel-cancel">Cancel</button>
 </div>
 
@@ -84,6 +87,13 @@
     <button type="button" class="btn" id="pk-cancel">Cancel</button>
     <button type="button" class="btn primary" id="pk-go" disabled>Move here</button>
   </div>
+</dialog>
+
+<dialog class="picker" id="keys-dlg" aria-labelledby="keys-title">
+  <h3 id="keys-title">Move shortcuts</h3>
+  <p class="sub" style="margin:0">In the viewer, or with photos selected, press a number to move them to that album. Press <kbd>Z</kbd> to undo the last move.</p>
+  <div class="keys-list" id="keys-list"></div>
+  <div class="row pk-foot"><button type="button" class="btn primary" id="keys-close">Done</button></div>
 </dialog>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
