@@ -1,0 +1,23 @@
+# Paste this into TrueNAS: Apps > Discover Apps > ⋮ > Install via YAML
+# Change the /mnt/... paths to your own datasets.
+services:
+  media-library:
+    image: ghcr.io/bernardrealino/media-library:latest
+    container_name: media-library
+    user: "568:568"            # TrueNAS "apps" user; it needs read access to your photos
+    ports:
+      - "30080:3000"           # open http://<truenas-ip>:30080
+    environment:
+      TZ: Asia/Jakarta         # used to read video dates correctly
+      SCAN_INTERVAL_MIN: "60"  # rescan every hour (0 = manual only)
+      # AUTH_USER: bernard     # optional login
+      # AUTH_PASS: change-me
+    volumes:
+      # Database + thumbnails (fast pool/SSD if you have one)
+      - /mnt/pool/apps/media-library:/data
+      # Sources: every folder you want in the library goes under /sources.
+      # :ro = protected. Leave :ro off only where you want to clean duplicates.
+      - /mnt/pool/Photos:/sources/photos:ro
+      - /mnt/pool/ClientWork:/sources/clients:ro
+      - /mnt/pool/PhoneBackup:/sources/phone
+    restart: unless-stopped
