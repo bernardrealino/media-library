@@ -146,8 +146,15 @@ function recomputeFolders() {
   db.transaction(() => { for (const f of byId.values()) upd.run(f.direct, f.total, f.cover, f.mn, f.mx, f.id); })();
 }
 
+// While files are being moved, scans wait: a scan running at the same time could index half-moved paths.
+let holds = 0;
+async function holdScans(fn) {
+  holds++;
+  try { return await fn(); } finally { holds--; }
+}
+
 async function scanAll(sourceId) {
-  if (state.running) return false;
+  if (state.running || holds) return false;
   Object.assign(state, { running: true, errors: [], startedAt: new Date().toISOString(), finishedAt: null, added: 0, removed: 0, done: 0, total: 0 });
   (async () => {
     try {
@@ -163,4 +170,4 @@ async function scanAll(sourceId) {
   return true;
 }
 
-module.exports = { scanAll, state, recomputeFolders, onScanFinished };
+module.exports = { scanAll, state, recomputeFolders, onScanFinished, holdScans };

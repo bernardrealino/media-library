@@ -29,6 +29,11 @@
       <a href="#/trash" data-nav="trash"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg><span>Trash</span><em id="c-trash"></em></a>
       <a href="#/sources" data-nav="sources"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg><span>Sources</span></a>
     </div>
+    <div class="tree-group" id="tree-group" hidden>
+      <div class="nav-label">Albums</div>
+      <input type="search" id="tree-filter" placeholder="Find an album" aria-label="Find an album" hidden>
+      <div class="tree" id="album-tree" aria-label="Albums"></div>
+    </div>
     <div class="scan-card" id="scan-card">
       <div class="scan-status" id="scan-status">Loading…</div>
       <div class="bar" id="scan-bar" hidden><i></i></div>
@@ -46,6 +51,7 @@
       <button type="button" class="icon-btn" data-v="fav" aria-label="Favorite (F)" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-4.5-9.5-9A5.5 5.5 0 0112 6a5.5 5.5 0 019.5 6c-2.5 4.5-9.5 9-9.5 9z"/></svg></button>
       <button type="button" class="icon-btn" data-v="info" aria-label="Info (I)" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg></button>
       <a class="icon-btn" data-v="download" aria-label="Download original" href="#"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></a>
+      <button type="button" class="icon-btn" data-v="move" aria-label="Move to album (M)" title="Move to album (M)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><path d="M10 13h6M13 10l3 3-3 3"/></svg></button>
       <button type="button" class="icon-btn" data-v="trash" aria-label="Move to trash"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
     </div>
   </header>
@@ -58,6 +64,28 @@
     <aside class="v-info" id="v-info" hidden></aside>
   </div>
 </div>
+<div class="selbar" id="selbar" hidden>
+  <b id="sel-n">0 selected</b>
+  <button type="button" class="btn small" id="sel-all">Select all</button>
+  <button type="button" class="btn small primary" id="sel-move" disabled>Move to album…</button>
+  <button type="button" class="btn small" id="sel-cancel">Cancel</button>
+</div>
+
+<dialog class="picker" id="picker" aria-labelledby="pk-title">
+  <h3 id="pk-title">Move to album</h3>
+  <input type="search" id="pk-q" placeholder="Search albums" aria-label="Search albums">
+  <div class="pk-list" id="pk-list" role="listbox" aria-label="Albums"></div>
+  <div class="row pk-new">
+    <input type="text" id="pk-name" placeholder="New album inside the selected one" aria-label="New album name">
+    <button type="button" class="btn small" id="pk-create" disabled>Create</button>
+  </div>
+  <div class="row pk-foot">
+    <span class="sub" id="pk-hint"></span>
+    <button type="button" class="btn" id="pk-cancel">Cancel</button>
+    <button type="button" class="btn primary" id="pk-go" disabled>Move here</button>
+  </div>
+</dialog>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script src="app.js"></script>
 </body>

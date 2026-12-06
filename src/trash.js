@@ -70,4 +70,4 @@ async function batch(ids, fn) {
   return { done, failed };
 }
 
-module.exports = { moveToTrash, restore, purge, batch, safeJoin };
+module.exports = { moveToTrash, restore, purge, batch, safeJoin, move };

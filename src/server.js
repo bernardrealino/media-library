@@ -6,6 +6,7 @@ const db = require('./db');
 const scanner = require('./scanner');
 const dupes = require('./dupes');
 const trash = require('./trash');
+const organize = require('./organize');
 const { thumbPath, BROWSER_IMAGE } = require('./media');
 
 const app = express();
@@ -91,6 +92,25 @@ app.get('/api/albums', wrap((req, res) => {
   }));
 }));
 
+// Every folder of every source, for the sidebar tree and the "Move to album" picker.
+app.get('/api/albums/tree', wrap((req, res) => {
+  const sources = db.prepare('SELECT id, name, folder_mode, writable FROM sources ORDER BY priority DESC, name').all();
+  const folders = db.prepare('SELECT id, source_id, parent_id, rel_path, name, total_count FROM folders ORDER BY name COLLATE NOCASE').all();
+  const bySource = new Map(sources.map((s) => [s.id, []]));
+  for (const f of folders) bySource.get(f.source_id)?.push(f);
+  res.json(sources.map((s) => {
+    const list = bySource.get(s.id);
+    const root = list.find((f) => f.rel_path === '');
+    return { id: s.id, name: s.name, mode: s.folder_mode, writable: !!s.writable, root: root ? root.id : null,
+      total: root ? root.total_count : 0,
+      folders: list.filter((f) => f.rel_path !== '').map((f) => ({ id: f.id, parent: f.parent_id, name: f.name, total: f.total_count })) };
+  }));
+}));
+
+app.post('/api/folders', wrap(async (req, res) => {
+  res.json(await organize.createFolder(Number(req.body.parentId), req.body.name));
+}));
+
 app.get('/api/folders/:id', wrap((req, res) => {
   const f = db.prepare('SELECT * FROM folders WHERE id = ?').get(Number(req.params.id));
   if (!f) throw bad('folder not found', 404);
@@ -131,6 +151,14 @@ app.post('/api/media/:id/favorite', wrap((req, res) => {
 
 app.post('/api/media/trash', wrap(async (req, res) => {
   const r = await trash.batch(ids(req.body.ids), trash.moveToTrash);
+  scanner.recomputeFolders(); dupes.invalidate();
+  res.json(r);
+}));
+
+// Moves the files on disk into another album's folder. Refused during a scan, which could index the old paths.
+app.post('/api/media/move', wrap(async (req, res) => {
+  if (scanner.state.running) throw bad('A scan is running. Try again when it finishes.', 409);
+  const r = await scanner.holdScans(() => organize.moveItems(ids(req.body.ids), Number(req.body.folderId)));
   scanner.recomputeFolders(); dupes.invalidate();
   res.json(r);
 }));

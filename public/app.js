@@ -39,17 +39,254 @@ function range(a, b) {
 }
 
 function tileHtml(it, i) {
-  const img = it.thumb ? `<img loading="lazy" decoding="async" src="/files/thumb/${it.id}/s" alt="">` : `<span class="noimg">${esc(it.ext)}</span>`;
+  const img = it.thumb ? `<img loading="lazy" decoding="async" draggable="false" src="/files/thumb/${it.id}/s" alt="">` : `<span class="noimg">${esc(it.ext)}</span>`;
   const badge = it.type === 'video' ? `<span class="badge">${ICON.play}${dur(it.dur)}</span>` : '';
-  return `<button type="button" class="tile" data-i="${i}" aria-label="${esc(it.name)}">${img}${badge}${it.fav ? ICON.heart : ''}</button>`;
+  const sel = SEL.ids.has(it.id) ? ' sel' : '';
+  return `<button type="button" class="tile${sel}" data-i="${i}" data-id="${it.id}" draggable="true" aria-label="${esc(it.name)}">${img}${badge}${it.fav ? ICON.heart : ''}</button>`;
+}
+
+// ---------- Album tree (sidebar), selecting and moving ----------
+const SEL = { on: false, ids: new Set() };
+const TREE = { data: [], byId: new Map(), kids: new Map(), filter: '', open: new Set() };
+let treeFirstLoad = localStorage.getItem('treeOpen') == null;
+try { TREE.open = new Set(JSON.parse(localStorage.getItem('treeOpen')) || []); } catch { /* keep empty */ }
+const saveOpen = () => localStorage.setItem('treeOpen', JSON.stringify([...TREE.open]));
+
+function indexTree() {
+  TREE.byId = new Map(); TREE.kids = new Map();
+  for (const s of TREE.data) {
+    if (s.root) TREE.byId.set(s.root, { id: s.root, name: s.name, parent: null, total: s.total, src: s });
+    for (const f of s.folders) TREE.byId.set(f.id, { ...f, src: s });
+  }
+  for (const f of TREE.byId.values()) {
+    if (f.parent == null || !TREE.byId.has(f.parent)) continue;
+    if (!TREE.kids.has(f.parent)) TREE.kids.set(f.parent, []);
+    TREE.kids.get(f.parent).push(f);
+  }
+}
+function folderPath(f) {
+  const parts = [];
+  for (let p = f; p; p = p.parent != null ? TREE.byId.get(p.parent) : null) parts.unshift(p.name);
+  return parts.join(' / ');
+}
+
+async function loadTree() {
+  try { TREE.data = await api('/api/albums/tree'); } catch { return; }
+  indexTree();
+  if (treeFirstLoad && TREE.data.length) {
+    for (const s of TREE.data) if (s.root) TREE.open.add(s.root);
+    treeFirstLoad = false; saveOpen();
+  }
+  drawTree();
+}
+
+// Sidebar: albums that have photos. "Albums" sources show their folder tree; the others are a single entry.
+function drawTree() {
+  const box = $('#album-tree');
+  const shown = (f) => f.total > 0 || !f.parent;
+  $('#tree-group').hidden = !TREE.data.length;
+  $('#tree-filter').hidden = [...TREE.byId.values()].filter(shown).length <= 12;
+  const q = TREE.filter.trim().toLowerCase();
+  const link = (f, label) => `<a href="#/folder/${f.id}" data-folder="${f.id}" title="${esc(folderPath(f))}"><span>${label}</span><em>${f.total ? n(f.total) : ''}</em></a>`;
+  let html = '';
+  if (q) {
+    html = [...TREE.byId.values()].filter((f) => shown(f) && f.name.toLowerCase().includes(q)).slice(0, 200)
+      .map((f) => `<div class="tn" style="--d:0"><span class="caret"></span>${link(f, `${esc(f.name)}<small>${esc(folderPath(f))}</small>`)}</div>`).join('')
+      || '<div class="tree-empty">No album matches</div>';
+  } else {
+    const walk = (f, depth) => {
+      const kids = f.src.mode === 'albums' ? (TREE.kids.get(f.id) || []).filter(shown) : [];
+      const open = TREE.open.has(f.id);
+      const caret = kids.length
+        ? `<button type="button" class="caret" data-toggle="${f.id}" aria-expanded="${open}" aria-label="${open ? 'Collapse' : 'Expand'} ${esc(f.name)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>`
+        : '<span class="caret"></span>';
+      html += `<div class="tn" style="--d:${depth}">${caret}${link(f, esc(f.name))}</div>`;
+      if (open) for (const k of kids) walk(k, depth + 1);
+    };
+    for (const s of TREE.data) if (s.root) walk(TREE.byId.get(s.root), 0);
+  }
+  box.innerHTML = html;
+  markTree();
+}
+
+// Highlight the open album, expanding its parents so it's visible.
+function markTree() {
+  const [, name, arg] = location.hash.split('/');
+  const cur = name === 'folder' ? Number(arg) : null;
+  if (cur && !TREE.filter.trim()) {
+    let changed = false;
+    for (let p = TREE.byId.get(TREE.byId.get(cur)?.parent); p; p = TREE.byId.get(p.parent)) {
+      if (!TREE.open.has(p.id)) { TREE.open.add(p.id); changed = true; }
+    }
+    if (changed) { saveOpen(); drawTree(); return; }
+  }
+  document.querySelectorAll('#album-tree [data-folder]').forEach((a) => {
+    const on = Number(a.dataset.folder) === cur;
+    a.classList.toggle('on', on);
+    if (on) a.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+const treeEl = $('#album-tree');
+treeEl.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-toggle]'); if (!t) return;
+  const id = Number(t.dataset.toggle);
+  if (TREE.open.has(id)) TREE.open.delete(id); else TREE.open.add(id);
+  saveOpen(); drawTree();
+});
+$('#tree-filter').addEventListener('input', (e) => { TREE.filter = e.target.value; drawTree(); });
+
+// Drag photos onto an album in the sidebar. Dragging a selected photo drags the whole selection.
+const DRAG_TYPE = 'application/x-media-ids';
+document.addEventListener('dragstart', (e) => {
+  const t = e.target.closest?.('#view .tile[data-id]'); if (!t) return;
+  const id = Number(t.dataset.id);
+  const ids = SEL.ids.has(id) ? [...SEL.ids] : [id];
+  e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(ids));
+  e.dataTransfer.effectAllowed = 'move';
+  if (ids.length > 1) {
+    const g = document.createElement('div'); g.className = 'drag-ghost'; g.textContent = `${n(ids.length)} items`;
+    document.body.appendChild(g); e.dataTransfer.setDragImage(g, 12, 12); setTimeout(() => g.remove());
+  }
+  document.body.classList.add('dragging');
+});
+document.addEventListener('dragend', () => {
+  document.body.classList.remove('dragging');
+  treeEl.querySelectorAll('.drop').forEach((x) => x.classList.remove('drop'));
+});
+let hoverId = null, hoverTimer = null;
+treeEl.addEventListener('dragover', (e) => {
+  const a = e.target.closest('[data-folder]');
+  if (!a || !e.dataTransfer.types.includes(DRAG_TYPE)) return;
+  e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+  treeEl.querySelectorAll('.drop').forEach((x) => { if (x !== a) x.classList.remove('drop'); });
+  a.classList.add('drop');
+  const id = Number(a.dataset.folder);
+  if (id !== hoverId) { // hovering a closed album for a moment opens it
+    hoverId = id; clearTimeout(hoverTimer);
+    hoverTimer = setTimeout(() => { if (TREE.kids.has(id) && !TREE.open.has(id)) { TREE.open.add(id); saveOpen(); drawTree(); } }, 700);
+  }
+});
+treeEl.addEventListener('dragleave', (e) => {
+  const a = e.target.closest('[data-folder]');
+  if (a && !a.contains(e.relatedTarget)) a.classList.remove('drop');
+});
+treeEl.addEventListener('drop', (e) => {
+  const a = e.target.closest('[data-folder]'); if (!a) return;
+  e.preventDefault(); a.classList.remove('drop'); clearTimeout(hoverTimer); hoverId = null;
+  let ids; try { ids = JSON.parse(e.dataTransfer.getData(DRAG_TYPE)); } catch { return; }
+  if (Array.isArray(ids) && ids.length) doMove(ids, Number(a.dataset.folder));
+});
+
+// Select mode: the "Select" button, or Ctrl/Cmd/Shift-click a photo.
+function setSelect(on) {
+  if (!on && !SEL.on) return;
+  SEL.on = on; SEL.ids.clear();
+  document.body.classList.toggle('selecting', on);
+  document.querySelectorAll('.tile.sel').forEach((t) => t.classList.remove('sel'));
+  document.querySelectorAll('[data-select]').forEach((b) => { b.textContent = on ? 'Done' : 'Select'; });
+  drawSelBar();
+}
+function drawSelBar() {
+  $('#selbar').hidden = !SEL.on;
+  $('#sel-n').textContent = `${n(SEL.ids.size)} selected`;
+  $('#sel-move').disabled = !SEL.ids.size;
+}
+view.addEventListener('click', (e) => {
+  if (e.target.closest('[data-select]')) { setSelect(!SEL.on); return; }
+  const t = e.target.closest('.grid .tile[data-id]'); if (!t) return;
+  if (!SEL.on && !(e.ctrlKey || e.metaKey || e.shiftKey)) return;
+  e.preventDefault(); e.stopPropagation();
+  if (!SEL.on) setSelect(true);
+  const id = Number(t.dataset.id);
+  if (SEL.ids.has(id)) SEL.ids.delete(id); else SEL.ids.add(id);
+  t.classList.toggle('sel', SEL.ids.has(id));
+  drawSelBar();
+}, true);
+$('#sel-all').addEventListener('click', () => {
+  view.querySelectorAll('.grid .tile[data-id]').forEach((t) => { SEL.ids.add(Number(t.dataset.id)); t.classList.add('sel'); });
+  drawSelBar();
+});
+$('#sel-cancel').addEventListener('click', () => setSelect(false));
+$('#sel-move').addEventListener('click', () => { const ids = [...SEL.ids]; openPicker(ids, (fid) => doMove(ids, fid)); });
+
+// "Move to album" picker: every folder of every source, including empty ones; you can also make a new album.
+const PK = { ids: [], pick: null, onGo: null };
+const pkEl = $('#picker');
+function openPicker(ids, onGo) {
+  Object.assign(PK, { ids, onGo, pick: null });
+  $('#pk-title').textContent = `Move ${ids.length === 1 ? '1 item' : `${n(ids.length)} items`} to album`;
+  $('#pk-q').value = ''; $('#pk-name').value = '';
+  drawPicker(); pkEl.showModal(); $('#pk-q').focus();
+  loadTree().then(drawPicker);
+}
+function drawPicker() {
+  const q = $('#pk-q').value.trim().toLowerCase();
+  const rows = [];
+  if (q) { for (const f of TREE.byId.values()) if (folderPath(f).toLowerCase().includes(q)) rows.push([f, 0]); }
+  else {
+    const walk = (f, d) => { rows.push([f, d]); for (const k of TREE.kids.get(f.id) || []) walk(k, d + 1); };
+    for (const s of TREE.data) if (s.root) walk(TREE.byId.get(s.root), 0);
+  }
+  const MAX = 400;
+  $('#pk-list').innerHTML = rows.slice(0, MAX).map(([f, d]) => `<button type="button" class="pk-row${f.id === PK.pick ? ' on' : ''}${f.src.writable ? '' : ' ro'}" data-pk="${f.id}" style="--d:${d}" role="option" aria-selected="${f.id === PK.pick}">
+      ${ICON.folder}<span>${esc(q ? folderPath(f) : f.name)}</span>${f.src.writable ? '' : ICON.lock}<em>${f.total ? n(f.total) : ''}</em></button>`).join('')
+    + (rows.length > MAX ? `<div class="tree-empty">${n(rows.length - MAX)} more. Search to narrow it down.</div>` : '')
+    + (rows.length ? '' : '<div class="tree-empty">No albums found</div>');
+  updatePickerFoot();
+}
+function updatePickerFoot() {
+  const f = TREE.byId.get(PK.pick), ok = !!(f && f.src.writable);
+  $('#pk-go').disabled = !ok;
+  $('#pk-create').disabled = !ok || !$('#pk-name').value.trim();
+  $('#pk-hint').textContent = !f ? 'Pick an album.' : ok ? `To: ${folderPath(f)}` : `"${f.src.name}" is read-only. Turn on "Allow changes" for it in Sources.`;
+  $('#pk-hint').classList.toggle('warn', !!f && !ok);
+}
+$('#pk-list').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-pk]'); if (!b) return;
+  PK.pick = Number(b.dataset.pk);
+  $('#pk-list').querySelectorAll('.pk-row').forEach((x) => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-selected', String(on)); });
+  updatePickerFoot();
+});
+$('#pk-list').addEventListener('dblclick', (e) => { if (e.target.closest('[data-pk]') && !$('#pk-go').disabled) $('#pk-go').click(); });
+$('#pk-q').addEventListener('input', drawPicker);
+$('#pk-name').addEventListener('input', updatePickerFoot);
+$('#pk-name').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !$('#pk-create').disabled) $('#pk-create').click(); });
+$('#pk-create').addEventListener('click', async () => {
+  try {
+    const f = await api('/api/folders', { body: { parentId: PK.pick, name: $('#pk-name').value } });
+    await loadTree();
+    PK.pick = f.id; $('#pk-name').value = ''; $('#pk-q').value = '';
+    drawPicker();
+    $('#pk-list .pk-row.on')?.scrollIntoView({ block: 'nearest' });
+    toast(`Created ${f.name}`);
+  } catch (err) { toast(err.message, 5000); }
+});
+$('#pk-cancel').addEventListener('click', () => pkEl.close());
+$('#pk-go').addEventListener('click', () => { const id = PK.pick; pkEl.close(); PK.onGo(id); });
+
+async function doMove(ids, folderId) {
+  try {
+    const r = await api('/api/media/move', { body: { ids, folderId } });
+    const name = r.folder?.name || 'the album';
+    if (r.failed.length) toast(`${r.done.length ? `Moved ${n(r.done.length)} to ${name}. ` : ''}${n(r.failed.length)} couldn't be moved: ${r.failed[0].error}`, 7000);
+    else toast(`Moved ${n(r.done.length)} to ${name}`);
+    if (r.done.length) {
+      setSelect(false); loadTree(); refreshStats();
+      if (vEl.hidden && location.hash.startsWith('#/folder/')) route();
+    }
+    return r;
+  } catch (e) { toast(e.message, 6000); return null; }
 }
 
 // ---------- Router ----------
 let cleanup = null;
 async function route() {
   if (cleanup) { cleanup(); cleanup = null; }
+  setSelect(false);
   const [, name = 'library', arg] = location.hash.split('/');
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === name || (name === 'folder' && a.dataset.nav === 'albums')));
+  markTree();
   view.innerHTML = '';
   try {
     if (name === 'library' || name === 'favorites' || name === 'videos') await renderTimeline(name);
@@ -73,6 +310,7 @@ async function renderTimeline(filter) {
     <div class="head">
       <div><h1>${TITLES[filter]}</h1><div class="sub" id="tl-sub">${filter === 'library' ? `${n(st.photos)} photo${st.photos === 1 ? '' : 's'} · ${n(st.videos)} video${st.videos === 1 ? '' : 's'}` : ''}</div></div>
       <div class="row">
+        <button type="button" class="btn" data-select>Select</button>
         <div class="seg" role="group" aria-label="Group by">
           ${['day', 'month', 'none'].map((g) => `<button type="button" data-g="${g}" aria-pressed="${g === groupBy}">${{ day: 'Days', month: 'Months', none: 'All' }[g]}</button>`).join('')}
         </div>
@@ -186,6 +424,7 @@ async function renderFolder(id, opts = {}) {
       <div class="row">
         <select id="sort" aria-label="Sort">${[['date', 'Oldest first'], ['newest', 'Newest first'], ['name', 'File name']].map(([v, l]) => `<option value="${v}" ${v === sort ? 'selected' : ''}>${l}</option>`).join('')}</select>
         ${d.subfolders.length ? `<label class="check btn"><input type="checkbox" id="rec" ${f.recursive ? 'checked' : ''}> Include subfolders</label>` : ''}
+        ${d.items.length ? '<button type="button" class="btn" data-select>Select</button>' : ''}
         <button type="button" class="btn primary" id="slideshow" ${d.items.length ? '' : 'disabled'}>${ICON.play.replace('aria-hidden', 'style="fill:#141416;stroke:none" aria-hidden')} View</button>
       </div>
     </div>
@@ -305,7 +544,7 @@ async function renderSources() {
           <span class="hint">Use "Timeline only" for phone backups sorted into 2024/11 style folders.</span></label>
         <div class="field">Library<label class="check"><input type="checkbox" data-f="in_timeline" ${s.in_timeline ? 'checked' : ''}> Show in the main timeline</label>
           <span class="hint">Turn off for archives you only want as albums.</span></div>
-        <div class="field">Changes<label class="check"><input type="checkbox" data-f="writable" ${s.writable ? 'checked' : ''}> Allow moving duplicates to trash</label>
+        <div class="field">Changes<label class="check"><input type="checkbox" data-f="writable" ${s.writable ? 'checked' : ''}> Allow changes (move between albums, trash duplicates)</label>
           <span class="hint">Needs a writable mount (no :ro). Off = protected.</span></div>
         <label class="field">Priority<input type="number" data-f="priority" value="${s.priority}" style="width:90px">
           <span class="hint">Higher wins when picking which copy to keep.</span></label>
@@ -317,13 +556,13 @@ async function renderSources() {
     el.addEventListener('change', async (e) => {
       const f = e.target.dataset.f; if (!f) return;
       const v = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
-      try { await api(`/api/sources/${id}`, { method: 'PATCH', body: { [f]: v } }); toast('Saved'); } catch (err) { toast(err.message); }
+      try { await api(`/api/sources/${id}`, { method: 'PATCH', body: { [f]: v } }); toast('Saved'); loadTree(); } catch (err) { toast(err.message); }
     });
     el.addEventListener('click', async (e) => {
       const a = e.target.closest('[data-a]')?.dataset.a;
       if (a === 'scan') { await api('/api/scan', { body: { sourceId: Number(id) } }); toast('Scan started'); pollSoon(); }
       if (a === 'remove' && confirm('Remove this source from the library?\nYour files are not touched; only the index and thumbnails are removed.')) {
-        await api(`/api/sources/${id}`, { method: 'DELETE' }); refreshStats(); renderSources();
+        await api(`/api/sources/${id}`, { method: 'DELETE' }); refreshStats(); loadTree(); renderSources();
       }
     });
   });
@@ -341,7 +580,7 @@ async function showAdd(dir) {
     <div class="fields">
       <label class="field">Name<input type="text" id="new-name" value="${esc(b.path === b.root ? '' : b.path.split(/[\\/]/).pop())}"></label>
       <label class="field">Folders become<select id="new-mode"><option value="albums">Albums (one per folder)</option><option value="dates">Timeline only (date folders)</option><option value="flat">One album for everything</option></select></label>
-      <div class="field">&nbsp;<label class="check"><input type="checkbox" id="new-w"> Allow moving duplicates to trash</label></div>
+      <div class="field">&nbsp;<label class="check"><input type="checkbox" id="new-w"> Allow changes (move between albums, trash duplicates)</label></div>
     </div>
     <div class="row"><button type="button" class="btn primary" id="new-save" ${b.path === b.root ? 'disabled' : ''}>Add this folder</button><button type="button" class="btn" id="new-cancel">Cancel</button>
       ${b.path === b.root ? `<span class="sub" style="margin:0">Open a folder inside ${esc(b.root)} first.</span>` : ''}</div></div>`;
@@ -358,8 +597,11 @@ async function showAdd(dir) {
 // ---------- Viewer ----------
 const V = { list: [], i: 0, info: localStorage.getItem('vinfo') === '1', detail: null };
 const vEl = $('#viewer');
-function openViewer(list, i) { V.list = list; V.i = i; vEl.hidden = false; document.body.style.overflow = 'hidden'; showItem(); }
-function closeViewer() { vEl.hidden = true; document.body.style.overflow = ''; $('#v-media').innerHTML = ''; }
+function openViewer(list, i) { V.list = list; V.i = i; V.moved = false; vEl.hidden = false; document.body.style.overflow = 'hidden'; showItem(); }
+function closeViewer() {
+  vEl.hidden = true; document.body.style.overflow = ''; $('#v-media').innerHTML = '';
+  if (V.moved && location.hash.startsWith('#/folder/')) route();
+}
 async function showItem() {
   const it = V.list[V.i]; if (!it) return closeViewer();
   $('#v-name').textContent = it.name;
@@ -409,6 +651,13 @@ vEl.addEventListener('click', async (e) => {
   if (a === 'prev') step(-1);
   if (a === 'next') step(1);
   if (a === 'fav') toggleFav();
+  if (a === 'move') {
+    const it = V.list[V.i];
+    openPicker([it.id], async (folderId) => {
+      const r = await doMove([it.id], folderId);
+      if (r && r.done.length) { V.moved = true; showItem(); }
+    });
+  }
   if (a === 'info') { V.info = !V.info; localStorage.setItem('vinfo', V.info ? '1' : '0'); $('#v-info').hidden = !V.info; e.target.closest('[data-v]').setAttribute('aria-pressed', String(V.info)); }
   if (a === 'trash') {
     const it = V.list[V.i];
@@ -420,8 +669,10 @@ vEl.addEventListener('click', async (e) => {
   }
 });
 document.addEventListener('keydown', (e) => {
-  if (vEl.hidden || e.target.matches('input, select, textarea')) return;
+  if ($('#picker').open || e.target.matches('input, select, textarea')) return;
+  if (vEl.hidden) { if (e.key === 'Escape' && SEL.on) setSelect(false); return; }
   if (e.key === 'Escape') closeViewer();
+  else if (e.key === 'm') vEl.querySelector('[data-v="move"]').click();
   else if (e.key === 'ArrowLeft') step(-1);
   else if (e.key === 'ArrowRight') step(1);
   else if (e.key === 'f') toggleFav();
@@ -451,7 +702,8 @@ async function refreshStats() {
     } else {
       bar.hidden = true;
       $('#scan-status').textContent = sc.finishedAt ? `Up to date · ${new Date(sc.finishedAt).toLocaleTimeString(undefined, { timeStyle: 'short' })}${sc.errors.length ? ` · ${sc.errors.length} issues` : ''}` : `${n(s.sources)} sources`;
-      if (wasRunning && (sc.added || sc.removed) && vEl.hidden) { toast(`Scan finished · ${n(sc.added)} new, ${n(sc.removed)} removed`); route(); }
+      if (wasRunning) loadTree();
+      if (wasRunning && (sc.added || sc.removed) && vEl.hidden && !SEL.on) { toast(`Scan finished · ${n(sc.added)} new, ${n(sc.removed)} removed`); route(); }
     }
     $('#scan-btn').disabled = sc.running;
     wasRunning = sc.running;
@@ -463,4 +715,5 @@ function pollSoon() { clearTimeout(pollTimer); pollTimer = setTimeout(refreshSta
 $('#scan-btn').addEventListener('click', async () => { await api('/api/scan', { body: {} }); toast('Scan started'); pollSoon(); });
 
 document.documentElement.style.setProperty('--tile', `${localStorage.getItem('tile') || 150}px`);
+loadTree();
 refreshStats().then(route);
